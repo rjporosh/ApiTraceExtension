@@ -150,9 +150,7 @@ function handleRuntimeMessage(message: any, _sender: chrome.runtime.MessageSende
 
 function handleRequestStart(data: RequestStartData) {
   if (!isRecording) return;
-  const { query, protocol } = parseUrl(data.url);
-  const startData: RequestStartData = { ...data, queryParameters: query, protocol };
-  pendingStarts.set(data.id, startData);
+  pendingStarts.set(data.id, data);
 }
 
 function handleRequestEnd(data: RequestEndData) {
