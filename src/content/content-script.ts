@@ -259,14 +259,14 @@ function detectNavigation() {
   const origPushState = history.pushState;
   const origReplaceState = history.replaceState;
 
-  history.pushState = function(...args: any[]) {
-    const result = origPushState.apply(this, args);
+  history.pushState = function(data: any, unused: string, url?: string | URL | null) {
+    const result = origPushState.call(this, data, unused, url);
     onSpaNavigation('pushState');
     return result;
   };
 
-  history.replaceState = function(...args: any[]) {
-    const result = origReplaceState.apply(this, args);
+  history.replaceState = function(data: any, unused: string, url?: string | URL | null) {
+    const result = origReplaceState.call(this, data, unused, url);
     onSpaNavigation('replaceState');
     return result;
   };
