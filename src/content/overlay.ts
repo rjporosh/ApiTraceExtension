@@ -820,6 +820,6 @@ export class ApiTraceOverlay {
   destroy() {
     this.host.remove();
   }
-}
 
-get isOpenState(): boolean { return this.isOpen; }
+  get isOpenState(): boolean { return this.isOpen; }
+}
