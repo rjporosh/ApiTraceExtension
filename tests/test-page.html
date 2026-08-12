@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>API Trace Test Page</title>
+<style>
+  body { font-family: -apple-system, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; background: #f5f5f5; color: #333; }
+  h1 { color: #1e88e5; }
+  h2 { margin-top: 30px; color: #444; border-bottom: 2px solid #1e88e5; padding-bottom: 6px; }
+  button { background: #1e88e5; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin: 4px; font-size: 13px; }
+  button:hover { background: #1565c0; }
+  button.danger { background: #e53935; }
+  button.danger:hover { background: #c62828; }
+  button.warn { background: #fb8c00; }
+  button.warn:hover { background: #ef6c00; }
+  button.success { background: #43a047; }
+  button.success:hover { background: #2e7d32; }
+  pre { background: #263238; color: #eeffff; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 12px; max-height: 300px; }
+  .status { padding: 8px; border-radius: 4px; margin: 8px 0; font-size: 13px; }
+  .status.ok { background: #e8f5e9; color: #2e7d32; }
+  .status.err { background: #ffebee; color: #c62828; }
+  .section { background: white; padding: 16px; border-radius: 8px; margin: 12px 0; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  #output { margin-top: 20px; }
+  label { display: block; margin: 8px 0 4px; font-weight: 600; font-size: 13px; }
+  input, textarea { width: 100%; padding: 6px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; box-sizing: border-box; }
+  textarea { height: 80px; font-family: monospace; }
+</style>
+</head>
+<body>
+
+<h1>🧪 API Trace Test Page</h1>
+<p>Use this page to test the API Trace Chrome extension. Each button triggers a different type of network request.</p>
+
+<div id="output"></div>
+
+<!-- 1-6: Basic fetch methods -->
+<div class="section">
+  <h2>1. Fetch Methods</h2>
+  <button onclick="testFetchGet()">GET</button>
+  <button onclick="testFetchPost()">POST JSON</button>
+  <button onclick="testFetchPut()">PUT</button>
+  <button onclick="testFetchPatch()">PATCH</button>
+  <button class="danger" onclick="testFetchDelete()">DELETE</button>
+  <button onclick="testFetchHead()">HEAD</button>
+</div>
+
+<!-- 7-8: XHR -->
+<div class="section">
+  <h2>2. XMLHttpRequest</h2>
+  <button onclick="testXhrGet()">XHR GET</button>
+  <button onclick="testXhrPost()">XHR POST JSON</button>
+  <button onclick="testXhrPostForm()">XHR POST Form</button>
+</div>
+
+<!-- 9-11: Response types -->
+<div class="section">
+  <h2>3. Response Types</h2>
+  <button class="success" onclick="testJsonResponse()">JSON Response</button>
+  <button onclick="testTextResponse()">Text Response</button>
+  <button class="warn" onclick="testMalformedJson()">Malformed JSON</button>
+  <button onclick="testEmptyResponse()">Empty Response</button>
+</div>
+
+<!-- 12-16: Error statuses -->
+<div class="section">
+  <h2>4. Error Statuses</h2>
+  <button onclick="testStatus(404)">404 Not Found</button>
+  <button onclick="testStatus(401)">401 Unauthorized</button>
+  <button onclick="testStatus(403)">403 Forbidden</button>
+  <button class="danger" onclick="testStatus(500)">500 Server Error</button>
+  <button class="danger" onclick="testNetworkError()">Network Error</button>
+</div>
+
+<!-- 17-18: Timing -->
+<div class="section">
+  <h2>5. Timing</h2>
+  <button onclick="testSlowRequest()">Slow Request (3s)</button>
+  <button onclick="testRedirect()">Redirect (302)</button>
+</div>
+
+<!-- 19-21: Navigation -->
+<div class="section">
+  <h2>6. Navigation</h2>
+  <button onclick="testSpaNavigation()">SPA Navigation (pushState)</button>
+  <button onclick="testFullNavigation()">Full Page Navigation</button>
+  <button onclick="location.reload()">Reload Page</button>
+  <div id="spa-content" style="margin-top:12px;padding:12px;background:#e3f2fd;border-radius:6px;display:none">
+    <strong>SPA Route: /dashboard</strong><br>
+    <span style="color:#666">Navigation should create a marker in API Trace</span>
+  </div>
+</div>
+
+<!-- 22-23: Multi-tab / Concurrent -->
+<div class="section">
+  <h2>7. Concurrent & Repeated</h2>
+  <button onclick="testConcurrent()">5 Concurrent Requests</button>
+  <button onclick="testPolling()">Start Polling (every 2s, stop after 10s)</button>
+</div>
+
+<!-- 24-26: Body types -->
+<div class="section">
+  <h2>8. Body Types</h2>
+  <button onclick="testLargeResponse()">Large Response (~500KB)</button>
+  <button onclick="testBinaryResponse()">Binary Response</button>
+  <button onclick="testFormData()">FormData</button>
+  <button onclick="testUrlEncoded()">URL Encoded</button>
+</div>
+
+<!-- 27: Auth -->
+<div class="section">
+  <h2>9. Sensitive Data</h2>
+  <button onclick="testAuthHeaders()">Auth Headers (should be redacted)</button>
+  <button onclick="testPasswordBody()">Password in Body (should be redacted)</button>
+</div>
+
+<!-- 28: Custom URL -->
+<div class="section">
+  <h2>10. Custom Request</h2>
+  <label>URL:</label>
+  <input type="text" id="customUrl" value="https://httpbin.org/get" placeholder="https://api.example.com/endpoint">
+  <label>Method:</label>
+  <select id="customMethod" style="width:100%;padding:6px;border:1px solid #ccc;border-radius:4px">
+    <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option>
+  </select>
+  <label>Body (JSON):</label>
+  <textarea id="customBody">{}</textarea>
+  <button onclick="testCustom()" style="margin-top:8px">Send Custom Request</button>
+</div>
+
+<script>
+const OUT = document.getElementById('output');
+function log(msg, type = 'ok') {
+  const d = document.createElement('div');
+  d.className = 'status ' + type;
+  d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  OUT.prepend(d);
+  if (OUT.children.length > 20) OUT.lastChild.remove();
+}
+
+// Using httpbin.org as test API
+const BASE = 'https://httpbin.org';
+
+async function testFetchGet() {
+  try {
+    const r = await fetch(`${BASE}/get?test=1&foo=bar`);
+    const d = await r.json();
+    log(`GET ${r.status}: ${d.url}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`GET failed: ${e.message}`, 'err'); }
+}
+
+async function testFetchPost() {
+  try {
+    const r = await fetch(`${BASE}/post`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'testuser', password: 'secret123', role: 'admin' })
+    });
+    const d = await r.json();
+    log(`POST ${r.status}: ${d.url}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`POST failed: ${e.message}`, 'err'); }
+}
+
+async function testFetchPut() {
+  try {
+    const r = await fetch(`${BASE}/put`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 1, name: 'updated' })
+    });
+    log(`PUT ${r.status}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`PUT failed: ${e.message}`, 'err'); }
+}
+
+async function testFetchPatch() {
+  try {
+    const r = await fetch(`${BASE}/patch`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'patched' })
+    });
+    log(`PATCH ${r.status}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`PATCH failed: ${e.message}`, 'err'); }
+}
+
+async function testFetchDelete() {
+  try {
+    const r = await fetch(`${BASE}/delete`, { method: 'DELETE' });
+    log(`DELETE ${r.status}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`DELETE failed: ${e.message}`, 'err'); }
+}
+
+async function testFetchHead() {
+  try {
+    const r = await fetch(`${BASE}/get`, { method: 'HEAD' });
+    log(`HEAD ${r.status}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`HEAD failed: ${e.message}`, 'err'); }
+}
+
+function testXhrGet() {
+  const xhr = new XMLHttpRequest();
+  xhr.open('GET', `${BASE}/get?xhr=true`);
+  xhr.onload = () => log(`XHR GET ${xhr.status}`, xhr.status < 400 ? 'ok' : 'err');
+  xhr.onerror = () => log('XHR GET network error', 'err');
+  xhr.send();
+}
+
+function testXhrPost() {
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', `${BASE}/post`);
+  xhr.setRequestHeader('Content-Type', 'application/json');
+  xhr.onload = () => log(`XHR POST ${xhr.status}`, xhr.status < 400 ? 'ok' : 'err');
+  xhr.onerror = () => log('XHR POST network error', 'err');
+  xhr.send(JSON.stringify({ xhr: true, data: 'test' }));
+}
+
+function testXhrPostForm() {
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', `${BASE}/post`);
+  xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+  xhr.onload = () => log(`XHR POST Form ${xhr.status}`, xhr.status < 400 ? 'ok' : 'err');
+  xhr.onerror = () => log('XHR POST Form network error', 'err');
+  xhr.send('field1=value1&field2=value2');
+}
+
+async function testJsonResponse() {
+  try {
+    const r = await fetch(`${BASE}/json`);
+    const d = await r.json();
+    log(`JSON: ${d.slideshow.title}`, 'ok');
+  } catch(e) { log(`JSON failed: ${e.message}`, 'err'); }
+}
+
+async function testTextResponse() {
+  try {
+    const r = await fetch(`${BASE}/html`);
+    const t = await r.text();
+    log(`HTML: ${t.length} chars`, 'ok');
+  } catch(e) { log(`Text failed: ${e.message}`, 'err'); }
+}
+
+async function testMalformedJson() {
+  try {
+    const r = await fetch(`${BASE}/html`);
+    const t = await r.text();
+    log(`Received HTML as "JSON": ${t.substring(0, 50)}... (will show malformed warning)`, 'ok');
+  } catch(e) { log(`Failed: ${e.message}`, 'err'); }
+}
+
+async function testEmptyResponse() {
+  try {
+    const r = await fetch(`${BASE}/status/204`);
+    log(`204 No Content: ${r.status}`, 'ok');
+  } catch(e) { log(`Failed: ${e.message}`, 'err'); }
+}
+
+async function testStatus(code) {
+  try {
+    const r = await fetch(`${BASE}/status/${code}`);
+    log(`Status ${code}: ${r.status} ${r.statusText}`, code < 400 ? 'ok' : 'err');
+  } catch(e) { log(`Status ${code} failed: ${e.message}`, 'err'); }
+}
+
+async function testNetworkError() {
+  try {
+    const r = await fetch('https://this-domain-does-not-exist-12345.com/api');
+    log('Should not reach here', 'err');
+  } catch(e) { log(`Network error caught: ${e.message}`, 'err'); }
+}
+
+async function testSlowRequest() {
+  try {
+    log('Slow request started (3s delay)...', 'ok');
+    const r = await fetch(`${BASE}/delay/3`);
+    log(`Slow request completed: ${r.status}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`Slow failed: ${e.message}`, 'err'); }
+}
+
+async function testRedirect() {
+  try {
+    const r = await fetch(`${BASE}/redirect-to?url=${BASE}/get`, { redirect: 'follow' });
+    log(`Redirect followed: final status ${r.status}`, 'ok');
+  } catch(e) { log(`Redirect failed: ${e.message}`, 'err'); }
+}
+
+function testSpaNavigation() {
+  document.getElementById('spa-content').style.display = 'block';
+  history.pushState({ page: 'dashboard' }, '', '#/dashboard');
+  log('SPA navigation: pushState to /dashboard', 'ok');
+  // Trigger an API call after navigation
+  setTimeout(() => testFetchGet(), 100);
+}
+
+function testFullNavigation() {
+  log('Navigating to test page with query param...', 'ok');
+  location.href = location.pathname + '?nav=' + Date.now();
+}
+
+async function testConcurrent() {
+  log('Starting 5 concurrent requests...', 'ok');
+  const promises = [];
+  for (let i = 0; i < 5; i++) {
+    promises.push(
+      fetch(`${BASE}/get?concurrent=${i}`).then(r => {
+        log(`Concurrent #${i}: ${r.status}`, 'ok');
+        return r;
+      })
+    );
+  }
+  await Promise.allSettled(promises);
+  log('All concurrent requests completed', 'ok');
+}
+
+function testPolling() {
+  log('Starting polling (every 2s, 5 rounds)...', 'ok');
+  let count = 0;
+  const interval = setInterval(async () => {
+    count++;
+    try {
+      const r = await fetch(`${BASE}/get?poll=${count}`);
+      log(`Poll #${count}: ${r.status}`, 'ok');
+    } catch(e) { log(`Poll #${count} failed`, 'err'); }
+    if (count >= 5) {
+      clearInterval(interval);
+      log('Polling stopped', 'ok');
+    }
+  }, 2000);
+}
+
+async function testLargeResponse() {
+  try {
+    log('Requesting large response...', 'ok');
+    const r = await fetch(`${BASE}/bytes/524288`);
+    const buf = await r.arrayBuffer();
+    log(`Large response: ${(buf.byteLength / 1024).toFixed(0)} KB`, 'ok');
+  } catch(e) { log(`Large failed: ${e.message}`, 'err'); }
+}
+
+async function testBinaryResponse() {
+  try {
+    const r = await fetch(`${BASE}/image/png`);
+    const blob = await r.blob();
+    log(`Binary response: ${blob.type}, ${blob.size} bytes`, 'ok');
+  } catch(e) { log(`Binary failed: ${e.message}`, 'err'); }
+}
+
+async function testFormData() {
+  try {
+    const fd = new FormData();
+    fd.append('field1', 'value1');
+    fd.append('field2', 'value2');
+    const r = await fetch(`${BASE}/post`, { method: 'POST', body: fd });
+    log(`FormData: ${r.status}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`FormData failed: ${e.message}`, 'err'); }
+}
+
+async function testUrlEncoded() {
+  try {
+    const params = new URLSearchParams();
+    params.append('key1', 'value1');
+    params.append('key2', 'value2');
+    const r = await fetch(`${BASE}/post`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString()
+    });
+    log(`URL encoded: ${r.status}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`URL encoded failed: ${e.message}`, 'err'); }
+}
+
+async function testAuthHeaders() {
+  try {
+    const r = await fetch(`${BASE}/get`, {
+      headers: {
+        'Authorization': 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoiYWRtaW4ifQ.fake',
+        'X-API-Key': 'sk-test-1234567890abcdef',
+        'Cookie': 'session=abc123; token=xyz789'
+      }
+    });
+    log(`Auth headers sent: ${r.status} (check redaction in API Trace)`, 'ok');
+  } catch(e) { log(`Auth failed: ${e.message}`, 'err'); }
+}
+
+async function testPasswordBody() {
+  try {
+    const r = await fetch(`${BASE}/post`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'user@example.com',
+        password: 'SuperSecret123!',
+        access_token: 'tok_abc123',
+        credit_card: '4111111111111111'
+      })
+    });
+    log(`Sensitive body sent: ${r.status} (check redaction)`, 'ok');
+  } catch(e) { log(`Sensitive body failed: ${e.message}`, 'err'); }
+}
+
+async function testCustom() {
+  const url = document.getElementById('customUrl').value;
+  const method = document.getElementById('customMethod').value;
+  const body = document.getElementById('customBody').value;
+  try {
+    const opts: any = { method };
+    if (!['GET', 'HEAD'].includes(method) && body && body !== '{}') {
+      opts.headers = { 'Content-Type': 'application/json' };
+      opts.body = body;
+    }
+    const r = await fetch(url, opts);
+    const ct = r.headers.get('content-type') || '';
+    let info = `${r.status} ${r.statusText}`;
+    if (ct.includes('json')) {
+      const d = await r.json();
+      info += ` | Response: ${JSON.stringify(d).substring(0, 100)}...`;
+    } else {
+      const t = await r.text();
+      info += ` | Response: ${t.substring(0, 100)}`;
+    }
+    log(`Custom ${method} ${url}: ${info}`, r.ok ? 'ok' : 'err');
+  } catch(e) { log(`Custom failed: ${e.message}`, 'err'); }
+}
+
+// Auto-run a GET on load to confirm extension is working
+window.addEventListener('load', () => {
+  log('Test page loaded. Click buttons to generate requests.', 'ok');
+  setTimeout(testFetchGet, 500);
+});
+</script>
+</body>
+</html>

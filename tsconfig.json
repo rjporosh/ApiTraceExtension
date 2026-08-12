@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ES2020",
+    "moduleResolution": "node",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "declaration": false,
+    "sourceMap": false,
+    "outDir": "dist",
+    "rootDir": "src",
+    "baseUrl": ".",
+    "paths": {
+      "@shared/*": ["src/shared/*"],
+      "@storage/*": ["src/storage/*"]
+    }
+  },
+  "include": [
+    "src/content/**/*.ts",
+    "src/background/**/*.ts",
+    "src/shared/**/*.ts",
+    "src/storage/**/*.ts"
+  ],
+  "exclude": ["src/injected/**/*", "node_modules", "dist"]
+}
