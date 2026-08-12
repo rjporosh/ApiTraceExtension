@@ -355,7 +355,7 @@ export class ApiTraceOverlay {
     dd.style.left = rect.left + 'px';
 
     dd.addEventListener('click', (e) => {
-      const item = (e.target as HTMLElement).closest('.at-dropdown-item');
+      const item = (e.target as HTMLElement).closest('.at-dropdown-item') as HTMLElement | null;
       if (!item) return;
       const method = item.dataset.method;
       if (method === 'clear') {
@@ -395,7 +395,7 @@ export class ApiTraceOverlay {
     dd.style.left = rect.left + 'px';
 
     dd.addEventListener('click', (e) => {
-      const item = (e.target as HTMLElement).closest('.at-dropdown-item');
+      const item = (e.target as HTMLElement).closest('.at-dropdown-item') as HTMLElement | null;
       if (!item) return;
       const status = item.dataset.status;
       if (status === 'clear') {
@@ -437,9 +437,10 @@ export class ApiTraceOverlay {
 
   private attachSettingsEvents(sp: HTMLElement) {
     sp.addEventListener('click', (e) => {
-      const toggle = (e.target as HTMLElement).closest('.at-toggle');
+      const toggle = (e.target as HTMLElement).closest('.at-toggle') as HTMLElement | null;
       if (toggle) {
         const key = toggle.dataset.setting;
+        if (!key) return;
         if (key === 'prettyJson') {
           this.prettyJson = !this.prettyJson;
           toggle.classList.toggle('on', this.prettyJson);
@@ -460,7 +461,7 @@ export class ApiTraceOverlay {
         }
         return;
       }
-      const btn = (e.target as HTMLElement).closest('[data-action]');
+      const btn = (e.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
       if (!btn) return;
       if (btn.dataset.action === 'export') this.onExport();
       if (btn.dataset.action === 'close-settings') sp.classList.remove('show');
