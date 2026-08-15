@@ -1,16 +1,21 @@
 # AI Handover — API Trace Extension
 
 Status as of this handover: **all known TypeScript errors are fixed and
-verified clean via `tsc`; the official webpack build has NOT been run
-end-to-end because this sandbox has no network access to `npm install`.**
-A hand-bundled `dist/` was produced as a convenience/smoke-test stand-in
-(see §3) — it is **not** a substitute for a real `npm run build`.
+verified clean via `tsc`; the functional bug the user reported (extension
+not capturing API calls, not persisting data across navigation) has been
+root-caused and fixed at the source level (see §1a); the official webpack
+build has still NOT been run end-to-end because this sandbox has no
+network access to `npm install`.** A hand-bundled `dist/` was produced
+as a convenience/smoke-test stand-in (see §3) — it is **not** a
+substitute for a real `npm run build`, and as of this handover its
+`dist/content-script.js` is STALE relative to `src/content/content-script.ts`
+(see §1a note at the end).
 
 Read this fully before doing anything else in this repo.
 
 ---
 
-## 1. What was actually done
+## 1. What was actually done (build-fix pass, prior handover)
 
 Starting point: user-uploaded `ApiTraceExtension.zip`, a MV3 Chrome
 extension (TypeScript + webpack + IndexedDB) that failed to build.
@@ -68,6 +73,91 @@ architecture, manifest fields, or aliasing (`@shared`/`@storage`) was
 changed. `.gitignore` already excluded `node_modules/`, `dist/`,
 `*.crx`, `*.pem`.
 
+## 1a. What was actually done (this session — functional capture bug)
+
+User's report: after loading the extension it **doesn't catch API calls
+happening on the current tab at all**, and doesn't reliably hold onto
+captured URL/payload/response/headers/query-params data. Two commits on
+`main`, in order:
+
+```
+56c9776 Fix core capture failure: inject interceptor via declarative MAIN-world content script
+90b064f Fix early-request message loss and tabId misattribution in content script
+```
+
+Root cause (both commits fix parts of the same startup race — read
+`git show 56c9776` and `git show 90b064f` for full detail):
+
+The MAIN-world `fetch`/`XHR` patch in `src/injected/interceptor.ts` was
+only ever installed **programmatically**: content-script.ts (isolated
+world, `run_at: document_start`) would `await` a `GET_TAB_ID` round trip
+to the service worker, then ask the service worker to
+`chrome.scripting.executeScript(..., world: 'MAIN')` the interceptor into
+the page. That's two message round-trips before `window.fetch` /
+`XMLHttpRequest.prototype.open` ever get patched — plenty of time for a
+real page's own bundle to fire its first API calls (auth/config calls on
+load are exactly what most users want to see) through the *original*,
+unpatched `fetch`/XHR. Those calls were never seen at all. This is the
+literal cause of "doesn't catch API calls happening on the current tab."
+
+Two fixes, both required together:
+
+1. **`public/manifest.json`** — declared the interceptor directly as a
+   second `content_scripts` entry with `"world": "MAIN"` and
+   `"run_at": "document_start"`. Chrome injects declaratively-listed
+   content scripts synchronously, before the page's own scripts run —
+   no message-passing latency, so `fetch`/XHR are patched before the page
+   gets a chance to call them. This is the primary fix. The old
+   programmatic injection path in content-script.ts was kept as a
+   best-effort fallback (interceptor already no-ops on double-injection
+   via `window.__apiTraceInjected`, so keeping both is harmless).
+
+2. **`src/content/content-script.ts`** — two smaller bugs in the same
+   startup window:
+   - `window.addEventListener('message', handleMessage)` was registered
+     only after `await`ing `GET_TAB_ID`. `postMessage` has no queueing for
+     late listeners, so any interceptor message posted before that
+     `await` resolved was dispatched to nobody and lost. Moved the
+     listener to module scope so it's live the instant the script loads.
+   - Requests captured before `GET_TAB_ID` resolves were being sent to
+     the background tagged with the placeholder `tabId = -1`. Since
+     storage and the overlay are both keyed by real tab id, those
+     requests were saved under a tab nobody looks at — effectively
+     dropped from the user's point of view. Added a small outbox
+     (`sendStoreRequest`/`flushOutbox`) that queues those requests and
+     re-stamps them with the real `tabId` once it's known, instead of
+     sending them immediately.
+
+**Not changed, because it was already correct** (verified by reading, not
+guessed): per-tab persistence across navigation. `CapturedRequest`/
+`NavigationEntry` are stored in IndexedDB keyed by `tabId`
+(`src/background/service-worker.ts`, `dbGetByTab`/`dbPut`) and are never
+cleared except by an explicit user-initiated `CLEAR_TAB` (the overlay's
+"Clear" button). On every content-script (re)load — including full page
+navigations — `loadExistingData()` re-fetches everything already stored
+for that `tabId` via `LOAD_TAB_DATA` and repopulates the overlay. SPA
+navigations (`pushState`/`replaceState`/`popstate`) are separately logged
+as `NavigationEntry` rows without touching request data. So "hold data
+even when pages change" was already architecturally correct — the reason
+it *looked* broken was that almost nothing was being captured in the
+first place (§1a bug above), not that captured data was being lost on
+navigation. Query params, request/response headers, and base URL are
+already parsed (`src/shared/utils.ts: parseUrl`) and rendered in the
+overlay (`src/content/overlay.ts: renderOverview/renderHeaders/renderQuery`)
+— that storage/display layer was already complete and was not touched.
+
+**Note on `dist/` after this session:** `public/manifest.json` was copied
+over `dist/manifest.json` (cheap, no bundler needed) so a local load of
+the existing hand-bundled `dist/` at least picks up the new
+`content_scripts` block. **`dist/content-script.js` was NOT
+re-bundled** — the hand-rolled bundler (`/tmp/bundle.js`) from the prior
+session no longer exists in this sandbox, and recreating it just to
+re-bundle one file that a real `npm run build` will regenerate anyway
+would be rework outside this session's scope. **Do not manually test
+`dist/` and conclude the fix doesn't work** — `dist/content-script.js`
+in the working tree still reflects the pre-fix source. Run a real
+`npm run build` (§4 below) before load-testing.
+
 ## 2. Verification performed (and its limits)
 
 **This sandbox has no network access**, so `npm install` fails
@@ -93,6 +183,19 @@ it's an artifact of the sandbox's newer compiler, not a project fix):
 - Re-ran both from a **fresh copy of the actual committed repo state**
   (not my working scratch copies) to confirm the commits match what
   was tested.
+- **This session:** re-ran the identical two `tsc` checks (main
+  `tsconfig.json` + `tsconfig.injected.json`) from a fresh `git clone` of
+  the repo *after* commits `56c9776`/`90b064f` — both **0 errors**. The
+  `chrome-stub.d.ts` and `tsconfig.typecheck.json` used to do this are
+  scratch files, not part of the repo (same as last session — recreate
+  them the same way if you need to re-typecheck; see the exact stub
+  content in `git show f54e48c` or reconstruct from the API surface
+  listed at the top of §2). Manifest JSON validity was also checked
+  (`python3 -c "import json; json.load(open('public/manifest.json'))"`).
+  **What was NOT re-verified this session, for the same reason as
+  before (no network):** a real `npm run build`, and actual runtime
+  behavior in a loaded browser (no Playwright load test was run this
+  session — see §4 item 3, still outstanding from before).
 
 **What was NOT verified: a real `npm run build` / `webpack` pass.**
 The pinned `@types/chrome@^0.0.268` was never actually installed and
@@ -144,7 +247,10 @@ to completion.
 
 ## 4. Next steps for whoever picks this up
 
-In priority order:
+In priority order. **Step 3 is the one that actually proves the
+functional fix from §1a works** — everything captured/loaded here is
+from static analysis (`tsc` + reading), never exercised in a real
+browser.
 
 1. **Run the real build in a networked environment.**
    ```bash
@@ -157,46 +263,44 @@ In priority order:
    ```
    Confirm zero errors/warnings from `npm run build` itself (not just
    `tsc`), and that `dist/` matches the expected file list in
-   `documentation.md` §4. This is the one thing that genuinely could
-   not be confirmed in this sandbox.
+   `documentation.md` §4.
 
-2. **Delete or regenerate the hand-bundled `dist/`** once a real
-   webpack build exists — it was a convenience stand-in only:
+2. **Delete the stale hand-bundled `dist/`** and let the real webpack
+   build produce it — the one currently in the working tree has a
+   fixed `manifest.json` but a stale `content-script.js` (see §1a note):
    ```bash
    rm -rf dist
    npm run build
    ```
 
-3. **Finish the interrupted Playwright load test** to catch any actual
-   runtime error (console errors, service worker exceptions, overlay
-   never mounting, etc.) against the *real* webpack `dist/`:
-   ```bash
-   # likely needs a virtual display in this container:
-   xvfb-run -a node /tmp/load_test.js
-   # or edit /tmp/load_test.js to use headless: 'new' if xvfb isn't available
+3. **Load it in real Chrome and confirm the capture fix.** This is the
+   step that validates §1a — don't skip it:
    ```
-   The script (recreate if `/tmp/load_test.js` is gone — it's not part
-   of the repo):
-   - launches persistent Chromium context with
-     `--load-extension=<path to dist>`
-   - navigates to `https://example.com`
-   - fires a `fetch()` from the page
-   - asserts `document.getElementById('api-trace-host')` exists
-     (Shadow DOM host mounted by the content script)
-   - asserts `window.__apiTraceInjected === true` (MAIN-world
-     interceptor ran)
-   - listens for `pageerror`/`weberror`/console errors
-   Watch specifically for service worker registration errors — MV3
-   service workers fail silently in some sandboxed/no-network
-   environments even when the code itself is correct.
+   chrome://extensions -> Developer mode -> Load unpacked -> select dist/
+   ```
+   Then, on any real site (e.g. a site that fires an API call on page
+   load, like a news site or web app dashboard):
+   - Open the page **fresh** (hard reload) and confirm requests appear
+     in the overlay immediately, including any calls the page fires
+     right at load — that's the exact case that was broken.
+   - Navigate within the SPA (or reload the page) and confirm
+     previously-captured requests are still listed (persistence).
+   - Open a captured request and confirm URL, query params, request/
+     response headers, and request/response bodies are all populated.
+   - Open the service worker console (`chrome://extensions` -> "service
+     worker" link) and the page console, watch for errors.
+   If this step surfaces anything still missing, that's the next bug to
+   fix — the source-level race conditions are fixed, but this was never
+   run against a real browser engine.
 
-4. **Verify `@types/chrome@^0.0.268`** actually resolves/installs and
-   that `npx tsc --noEmit` still reports 0 errors with the *real*
-   package instead of the hand-written `chrome-stub.d.ts` used for
-   testing in this sandbox (that stub is not part of the repo).
+4. **(Lower priority, carried over from before)** Verify
+   `@types/chrome@^0.0.268` actually resolves/installs and that
+   `npx tsc --noEmit` still reports 0 errors with the *real* package
+   instead of the hand-written `chrome-stub.d.ts` used for sandbox
+   testing (not part of the repo).
 
-5. Once the real build + load test both pass, package a `.crx` per
-   `documentation.md` §6 and do a final sanity load in a plain (no
+5. Once the real build + browser load test both pass, package a `.crx`
+   per `documentation.md` §6 and do a final sanity load in a plain (no
    `--load-extension` flag) Chrome profile via "Load unpacked" to
    mirror what an actual user would do.
 
