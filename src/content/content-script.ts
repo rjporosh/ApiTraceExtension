@@ -16,6 +16,45 @@ let initRetryCount = 0;
 const MAX_INIT_RETRIES = 5;
 const RETRY_DELAY = 300;
 
+// The interceptor can start posting REQUEST_START/END for the page's very
+// first fetch/XHR calls before the async GET_TAB_ID round-trip below
+// resolves. Any CapturedRequest built in that window would otherwise be
+// tagged with the placeholder tabId (-1) and become invisible to the
+// overlay/background, which key everything by the real tab id. Queue
+// them here and flush with the correct tabId once it's known, instead of
+// sending (and losing) them immediately.
+let tabIdReady = false;
+const outbox: CapturedRequest[] = [];
+
+function sendStoreRequest(request: CapturedRequest) {
+  if (!tabIdReady) {
+    outbox.push(request);
+    return;
+  }
+  request.tabId = tabId;
+  chrome.runtime.sendMessage({ type: 'STORE_REQUEST', request }).catch(() => {});
+}
+
+function flushOutbox() {
+  tabIdReady = true;
+  while (outbox.length > 0) {
+    const request = outbox.shift()!;
+    request.tabId = tabId;
+    chrome.runtime.sendMessage({ type: 'STORE_REQUEST', request }).catch(() => {});
+  }
+}
+
+// Attached synchronously, at document_start, before anything async runs.
+// The MAIN-world interceptor (declared directly in manifest.json, run_at:
+// document_start) can start posting REQUEST_START messages as soon as the
+// page's first script calls fetch/XHR. window.postMessage is fire-and-forget
+// with no queueing for late listeners, so if this listener were attached
+// only after an async round-trip (e.g. awaiting GET_TAB_ID first), any
+// requests fired by the page before that round-trip resolved would be
+// silently lost. Attaching here, before init() does anything async,
+// guarantees no capture window is missed.
+window.addEventListener('message', handleMessage);
+
 async function init() {
   try {
     const response = await chrome.runtime.sendMessage({ type: 'GET_TAB_ID' });
@@ -25,10 +64,15 @@ async function init() {
   } catch {
     return;
   }
+  flushOutbox();
 
   await loadSettings();
+  // Declarative MAIN-world injection (manifest.json content_scripts) is the
+  // primary, race-free path and already ran before this point. This is a
+  // best-effort fallback only, for browsers/contexts where the declarative
+  // "world": "MAIN" content script doesn't apply; the interceptor guards
+  // itself against double-patching via window.__apiTraceInjected.
   requestInterceptorInjection();
-  window.addEventListener('message', handleMessage);
   chrome.runtime.onMessage.addListener(handleRuntimeMessage);
   detectNavigation();
 
@@ -200,7 +244,7 @@ function handleRequestEnd(data: RequestEndData) {
     bodyTruncated,
   };
 
-  chrome.runtime.sendMessage({ type: 'STORE_REQUEST', request }).catch(() => {});
+  sendStoreRequest(request);
 }
 
 function handleRequestError(data: RequestErrorData) {
@@ -241,7 +285,7 @@ function handleRequestError(data: RequestErrorData) {
     bodyTruncated: false,
   };
 
-  chrome.runtime.sendMessage({ type: 'STORE_REQUEST', request }).catch(() => {});
+  sendStoreRequest(request);
 }
 
 function detectNavigation() {
