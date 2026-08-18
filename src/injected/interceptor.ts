@@ -16,36 +16,44 @@
     } catch { /* ignore */ }
   }
 
-  function safeReadBody(body: BodyInit | null | undefined, contentType: string): Promise<string | null> {
-    if (!body) return Promise.resolve(null);
-    if (body instanceof ArrayBuffer || body instanceof SharedArrayBuffer) return Promise.resolve('[Binary data]');
-    if (body instanceof Blob) {
-      if (body.size > MAX_BODY) return Promise.resolve('[Binary data, size: ' + body.size + ' bytes]');
-      if (body.type && (body.type.includes('image') || body.type.includes('audio') || body.type.includes('video') || body.type === 'application/octet-stream')) {
-        return Promise.resolve('[Binary response]\nContent-Type: ' + body.type + '\nSize: ' + body.size + ' bytes');
+  function safeReadBody(rawBody: BodyInit | null | undefined, requestClone: Request, contentType: string): Promise<string | null> {
+    // `rawBody` is the value the caller actually passed to fetch() (e.g.
+    // init.body) -- a string, FormData, Blob, etc. Once wrapped into a
+    // Request, `.body` is ALWAYS a ReadableStream regardless of what was
+    // originally passed (per the Fetch spec), so type-specific formatting
+    // has to happen against rawBody, not against requestClone.body. Actual
+    // text content, for any text-like BodyInit, is read via
+    // requestClone.text(), which the platform decodes correctly no matter
+    // what the original shape was.
+    if (rawBody !== null && rawBody !== undefined) {
+      if (typeof SharedArrayBuffer !== 'undefined' && rawBody instanceof SharedArrayBuffer) return Promise.resolve('[Binary data]');
+      if (rawBody instanceof ArrayBuffer) return Promise.resolve('[Binary data]');
+      if (rawBody instanceof Blob) {
+        if (rawBody.size > MAX_BODY) return Promise.resolve('[Binary data, size: ' + rawBody.size + ' bytes]');
+        if (rawBody.type && (rawBody.type.includes('image') || rawBody.type.includes('audio') || rawBody.type.includes('video') || rawBody.type === 'application/octet-stream')) {
+          return Promise.resolve('[Binary response]\nContent-Type: ' + rawBody.type + '\nSize: ' + rawBody.size + ' bytes');
+        }
+        // text-ish Blob: fall through, read via requestClone.text() below
+      } else if (rawBody instanceof FormData) {
+        return Promise.resolve('[FormData]');
+      } else if (ArrayBuffer.isView(rawBody)) {
+        return Promise.resolve('[TypedArray, ' + rawBody.byteLength + ' bytes]');
       }
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        const timer = setTimeout(() => { reader.abort(); resolve('[Body read timeout]'); }, READ_TIMEOUT);
-        reader.onload = () => { clearTimeout(timer); resolve(typeof reader.result === 'string' ? reader.result : '[Binary data]'); };
-        reader.onerror = () => { clearTimeout(timer); resolve('[Body read error]'); };
-        reader.onabort = () => { clearTimeout(timer); resolve('[Body read timeout]'); };
-        reader.readAsText(body);
+      // string / URLSearchParams / text Blob / ReadableStream: read as text below
+    }
+
+    if (isBinaryContentType(contentType)) return Promise.resolve(null);
+
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('[Body read timeout]'), READ_TIMEOUT);
+      requestClone.text().then((text) => {
+        clearTimeout(timer);
+        resolve(text.length > MAX_BODY ? text.substring(0, MAX_BODY) + '\n[truncated]' : text);
+      }).catch(() => {
+        clearTimeout(timer);
+        resolve('[Could not read body]');
       });
-    }
-    if (body instanceof URLSearchParams) return Promise.resolve(body.toString());
-    if (body instanceof FormData) return Promise.resolve('[FormData]');
-    if (typeof body === 'string') return Promise.resolve(body.length > MAX_BODY ? body.substring(0, MAX_BODY) + '\n[truncated]' : body);
-    if (body instanceof ReadableStream) return Promise.resolve('[ReadableStream]');
-    if (body instanceof Uint8Array || body instanceof Int8Array || body instanceof Uint16Array || body instanceof Int16Array || body instanceof Uint32Array || body instanceof Int32Array || body instanceof Float32Array || body instanceof Float64Array) {
-      return Promise.resolve('[TypedArray, ' + body.byteLength + ' bytes]');
-    }
-    try {
-      const str = String(body);
-      return Promise.resolve(str.length > MAX_BODY ? str.substring(0, MAX_BODY) + '\n[truncated]' : str);
-    } catch {
-      return Promise.resolve('[Unsupported body type]');
-    }
+    });
   }
 
   function isBinaryContentType(ct: string): boolean {
@@ -89,7 +97,8 @@
       const ct = request.headers.get('content-type') || '';
       reqBodyType = ct;
       const clone = request.clone();
-      reqBody = await safeReadBody(clone.body, ct);
+      const rawBody = init && 'body' in init ? init.body : undefined;
+      reqBody = await safeReadBody(rawBody, clone, ct);
       if (reqBody && reqBody.length > MAX_BODY) {
         reqBody = reqBody.substring(0, MAX_BODY) + '\n[truncated]';
       }
