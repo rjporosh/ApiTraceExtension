@@ -1,15 +1,21 @@
 # AI Handover — API Trace Extension
 
-Status as of this handover: **all known TypeScript errors are fixed and
-verified clean via `tsc`; the functional bug the user reported (extension
-not capturing API calls, not persisting data across navigation) has been
-root-caused and fixed at the source level (see §1a); the official webpack
-build has still NOT been run end-to-end because this sandbox has no
-network access to `npm install`.** A hand-bundled `dist/` was produced
-as a convenience/smoke-test stand-in (see §3) — it is **not** a
-substitute for a real `npm run build`, and as of this handover its
-`dist/content-script.js` is STALE relative to `src/content/content-script.ts`
-(see §1a note at the end).
+Status as of this handover: **the extension is fixed and verified
+working end-to-end in real Chromium** — real `npm install`, real
+`npm run build`, loaded into real headless Chromium via Playwright with
+`--load-extension`, driven against a live two-page test site, and the
+actual `IndexedDB` contents read back out. URL, query params, request
+headers, **request payload**, response headers, and response body all
+came back correct for both `fetch` and `XHR`, across a full page
+navigation, all attributed to one tab. A real signed `.crx` was also
+produced via Chromium's own `--pack-extension` and confirmed valid.
+
+For the full narrative of every bug found and fixed and exactly how each
+was verified, read **`release-notes.md`** — it supersedes the
+now-resolved caveats earlier in this file (§1a's "not yet verified"
+language and the old §4 next-steps below are from before real network
+access was available in this sandbox; §4 has been updated to match
+current reality but is kept for history).
 
 Read this fully before doing anything else in this repo.
 
@@ -247,76 +253,69 @@ to completion.
 
 ## 4. Next steps for whoever picks this up
 
-In priority order. **Step 3 is the one that actually proves the
-functional fix from §1a works** — everything captured/loaded here is
-from static analysis (`tsc` + reading), never exercised in a real
-browser.
+**Update: as of this session, steps 1–3 below were actually completed and
+verified** (real `npm install`/`npm run build`, real Chromium load test,
+real `.crx` pack) — see `release-notes.md` for exactly what was run and
+what it proved. Left below for reference/history and because step 4
+(testing against a real production site) is still genuinely open.
 
-1. **Run the real build in a networked environment.**
+1. ~~Run the real build in a networked environment~~ — done this
+   session:
    ```bash
    cd ApiTraceExtension
-   npm install
-   npx tsc --noEmit
-   npx tsc --project tsconfig.injected.json
-   npm run build
-   ls dist/
-   ```
-   Confirm zero errors/warnings from `npm run build` itself (not just
-   `tsc`), and that `dist/` matches the expected file list in
-   `documentation.md` §4.
-
-2. **Delete the stale hand-bundled `dist/`** and let the real webpack
-   build produce it — the one currently in the working tree has a
-   fixed `manifest.json` but a stale `content-script.js` (see §1a note):
-   ```bash
-   rm -rf dist
-   npm run build
+   npm install        # real, verified — package-lock.json committed
+   npm run build       # real webpack build, 0 errors
    ```
 
-3. **Load it in real Chrome and confirm the capture fix.** This is the
-   step that validates §1a — don't skip it:
-   ```
-   chrome://extensions -> Developer mode -> Load unpacked -> select dist/
-   ```
-   Then, on any real site (e.g. a site that fires an API call on page
-   load, like a news site or web app dashboard):
-   - Open the page **fresh** (hard reload) and confirm requests appear
-     in the overlay immediately, including any calls the page fires
-     right at load — that's the exact case that was broken.
-   - Navigate within the SPA (or reload the page) and confirm
-     previously-captured requests are still listed (persistence).
-   - Open a captured request and confirm URL, query params, request/
-     response headers, and request/response bodies are all populated.
-   - Open the service worker console (`chrome://extensions` -> "service
-     worker" link) and the page console, watch for errors.
-   If this step surfaces anything still missing, that's the next bug to
-   fix — the source-level race conditions are fixed, but this was never
-   run against a real browser engine.
+2. ~~Delete the stale hand-bundled `dist/`~~ — done; `dist/` in the
+   working tree now is a real webpack build output, not hand-bundled.
+   (It's still gitignored, as it should be — regenerate with the command
+   above, don't expect it to persist in a fresh clone.)
 
-4. **(Lower priority, carried over from before)** Verify
-   `@types/chrome@^0.0.268` actually resolves/installs and that
-   `npx tsc --noEmit` still reports 0 errors with the *real* package
-   instead of the hand-written `chrome-stub.d.ts` used for sandbox
-   testing (not part of the repo).
+3. ~~Load it in real Chrome and confirm the capture fix~~ — done via
+   Playwright + real headless Chromium against a synthetic two-page test
+   site; see `release-notes.md` for the exact scenario and results.
+   **Still worth doing by hand once**: load `dist/` via
+   `chrome://extensions` → Load unpacked on a real, complex site (a
+   React/Vue SPA, GraphQL API, etc.) — the automated test used a minimal
+   synthetic site, and a real production site's quirks (service workers,
+   `credentials: 'include'`, streaming responses, etc.) haven't been
+   exercised.
 
-5. Once the real build + browser load test both pass, package a `.crx`
-   per `documentation.md` §6 and do a final sanity load in a plain (no
-   `--load-extension` flag) Chrome profile via "Load unpacked" to
-   mirror what an actual user would do.
+4. **(Still open)** Verify `@types/chrome@^0.0.268` resolves cleanly —
+   done this session as part of `npm install`, no issue found, but worth
+   knowing this is no longer an open question if you were about to
+   re-check it.
+
+5. ~~Package a `.crx`~~ — done this session via
+   `chrome --pack-extension=dist`; produced a valid CRX3 file. Follow
+   `documentation.md` §6 for the repeatable steps (Chrome UI or CLI).
+
+**What's genuinely still open:** testing against a real production site
+(see item 3 above), and a visual/UX pass on the overlay itself (this
+session verified data correctness through IndexedDB directly, not by
+looking at the rendered overlay).
 
 ## 5. Environment notes for the next agent
 
-- **No network access** in this sandbox (`bash_tool` egress disabled) —
-  `npm install` will 403. Don't waste time retrying it here; it needs
-  to run somewhere with registry access.
+- **Network access now works in this sandbox** (as of this session) —
+  `npm install` succeeds against `registry.npmjs.org`. The earlier note
+  below about no network access was true in a prior session but is
+  **no longer accurate**; don't skip a real build/install on that
+  assumption. If it's unavailable again in a future session, that's a
+  regression in sandbox config, not expected behavior.
 - A global `typescript@6.0.3` is available at
   `/home/claude/.npm-global/bin/tsc` for spot-checks, but it is newer
   than the project's pinned `^5.5.3` and emits deprecation diagnostics
   (`TS5107` moduleResolution=node10, `TS5101` baseUrl) that the real
   pinned version won't. Don't "fix" those in the repo's tsconfig files.
+  Prefer `npx tsc` (uses the pinned local version) when network access
+  is available, which it now is.
 - Playwright 1.56.0 and a real Chromium (`/opt/pw-browsers/chromium-1194/`)
-  are available in this sandbox for load-testing — no network needed
-  since the browser is already downloaded.
+  are available in this sandbox for load-testing — this is what this
+  session used for the end-to-end verification in `release-notes.md`.
+  The same Chromium binary's `--pack-extension` flag can produce a real
+  `.crx` (used this session to verify `documentation.md` §6).
 - `.gitignore` already handles `node_modules/`, `dist/`, `*.crx`,
   `*.pem`. `public/icons/*.png` are generated by
   `scripts/generate-icons.js` at build time and are also untracked in
